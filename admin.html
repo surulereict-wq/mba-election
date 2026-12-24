@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Election control</title><link rel="stylesheet" href="assets/style.css"></head>
+<body><main class="wrap">
+<h1 style="text-align:center">Election control</h1>
+<section id="login" class="card" style="max-width:440px;margin:24px auto">
+  <label class="field-label" for="key">Electoral Committee key</label>
+  <input id="key" type="password" autocomplete="off">
+  <div id="login-err" class="notice error" hidden></div>
+  <button id="login-btn" class="btn" style="margin-top:14px">Sign in</button>
+</section>
+<div id="panel" hidden>
+  <section class="card"><h2 id="title"></h2>
+    <p>Status: <b id="status"></b> &nbsp; Voted: <b id="voted"></b> of <b id="total"></b></p>
+    <div id="status-msg" class="notice" hidden></div>
+    <button class="btn" id="open">Open voting</button>
+    <button class="btn ghost" id="close" style="margin-top:8px">Close voting</button>
+    <div class="row" style="margin-top:14px"><label class="field-label" for="rule">Result rule (before voting opens)</label>
+      <select id="rule"><option value="plurality">Most votes wins</option><option value="majority">More than half needed, otherwise run-off</option></select></div>
+    <p class="fine">Once voting is closed it cannot be reopened. Results appear only after it closes.</p>
+  </section>
+  <section class="card" style="margin-top:16px"><h2>Offices and candidates</h2>
+    <p class="fine">One <b># Office</b> line per office (optional: <i>| years: year-2 | programmes: part-time | abstain: no</i>), then one candidate per line: <i>Name | Class | One-line plan</i>. Saving replaces the whole list, and is locked once voting opens.</p>
+    <textarea id="structure" rows="10" spellcheck="false" placeholder="# President&#10;Ada Eze | Year 2 Full-Time | My plan&#10;Bola Ade | Year 2 Part-Time Stream 1 | My plan"></textarea>
+    <div id="structure-msg" class="notice" hidden></div><button class="btn" id="save-structure" style="margin-top:10px">Save offices</button>
+    <div id="offices" class="fine" style="margin-top:10px"></div>
+  </section>
+  <section class="card" style="margin-top:16px"><h2>Voter list</h2>
+    <p class="fine">One voter per line: <i>matric number, full name, email, year, programme, stream</i> (stream only for Part-Time). Locked once voting opens.</p>
+    <textarea id="voters" rows="8" spellcheck="false"></textarea>
+    <div id="voters-msg" class="notice" hidden></div><button class="btn" id="add-voters" style="margin-top:10px">Add voters</button>
+  </section>
+  <section class="card" style="margin-top:16px"><h2>Voters who have not voted</h2>
+    <button class="btn ghost" id="load-notvoted">Show the list</button><div id="notvoted" class="fine" style="margin-top:10px"></div></section>
+  <section class="card" style="margin-top:16px"><h2>Code for a voter without a usable email</h2>
+    <p class="fine">Only after the committee has confirmed who the person is. Whoever holds the code can vote as that matric number. One use, 30 minutes.</p>
+    <input id="code-matric" type="text" placeholder="Voter's matric number" autocomplete="off">
+    <div id="code-msg" class="notice" hidden></div>
+    <div id="code-out" hidden style="text-align:center;margin:12px 0"><div id="code-name" class="fine"></div><div id="code-value" style="font-size:40px;letter-spacing:8px;font-weight:700"></div></div>
+    <button class="btn" id="issue-code" style="margin-top:10px">Generate code</button></section>
+  <section class="card" style="margin-top:16px"><h2>Results</h2><div id="results" class="fine">Available after voting closes.</div>
+    <button class="btn ghost" id="load-results" style="margin-top:10px">Load results</button></section>
+  <p class="fine" style="text-align:center"><button class="link" id="logout">Sign out</button></p>
+</div></main>
+<script src="config.js"></script><script src="assets/api.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); }, key = "";
+  function h(tag, attrs) { var e = document.createElement(tag); for (var k in (attrs || {})) e.setAttribute(k, attrs[k]); for (var i = 2; i < arguments.length; i++) { var c = arguments[i]; e.appendChild(typeof c === "string" ? document.createTextNode(c) : c); } return e; }
+  function flash(el, text, kind) { el.textContent = text; el.className = "notice" + (kind ? " " + kind : ""); el.hidden = !text; }
+  function call(path, opts) { opts = opts || {}; opts.adminKey = key; return api("/admin" + path, opts); }
+  function refresh() {
+    call("/overview").then(function (r) {
+      if (!r.ok) { if (r.status === 401) logout(); return flash($("login-err"), r.data.error || "Could not load.", "error"); }
+      var d = r.data; $("title").textContent = d.title; $("status").textContent = d.status.toUpperCase(); $("voted").textContent = d.voters_voted; $("total").textContent = d.voters_total;
+      $("rule").value = d.result_rule; $("rule").disabled = d.status !== "draft"; $("open").disabled = d.status !== "draft"; $("close").disabled = d.status !== "open";
+      var box = $("offices"); box.textContent = "";
+      d.offices.forEach(function (o) { box.appendChild(h("div", null, o.title + ": " + o.candidates + " candidate" + (o.candidates === 1 ? "" : "s") + (o.years ? " · " + o.years.join("/") : " · all years") + (o.programmes ? " · " + o.programmes.join("/") : "") + (o.allow_abstain ? "" : " · no abstain"))); });
+    });
+  }
+  function login() {
+    key = $("key").value.trim(); flash($("login-err"), "");
+    call("/overview").then(function (r) { if (!r.ok) { key = ""; return flash($("login-err"), r.data.error || "Could not sign in.", "error"); } $("login").hidden = true; $("panel").hidden = false; refresh(); });
+  }
+  function logout() { key = ""; $("key").value = ""; $("panel").hidden = true; $("login").hidden = false; }
+  function setStatus(s) { call("/status", { method: "POST", body: { status: s } }).then(function (r) { flash($("status-msg"), r.ok ? "Voting is now " + s + "." : (r.data.error || "Could not change status."), r.ok ? "ok" : "error"); refresh(); }); }
+  $("login-btn").addEventListener("click", login); $("key").addEventListener("keydown", function (e) { if (e.key === "Enter") login(); }); $("logout").addEventListener("click", logout);
+  $("open").addEventListener("click", function () { if (confirm("Open voting now? The offices and voter list will be locked.")) setStatus("open"); });
+  $("close").addEventListener("click", function () { if (confirm("Close voting? It cannot be reopened.")) setStatus("closed"); });
+  $("rule").addEventListener("change", function () { call("/rule", { method: "POST", body: { rule: $("rule").value } }).then(function (r) { flash($("status-msg"), r.ok ? "Result rule saved." : r.data.error, r.ok ? "ok" : "error"); }); });
+  $("save-structure").addEventListener("click", function () {
+    call("/structure", { method: "POST", body: { text: $("structure").value } }).then(function (r) {
+      if (r.ok) { flash($("structure-msg"), "Saved " + r.data.offices + " offices with " + r.data.candidates + " candidates.", "ok"); return refresh(); }
+      flash($("structure-msg"), (r.data.error || "Could not save.") + (r.data.errors ? " " + r.data.errors.map(function (e) { return (e.line ? "Line " + e.line + ": " : "") + e.reason; }).join(" | ") : ""), "error");
+    });
+  });
+  $("add-voters").addEventListener("click", function () {
+    call("/voters", { method: "POST", body: { text: $("voters").value } }).then(function (r) {
+      if (!r.ok) return flash($("voters-msg"), r.data.error || "Could not add.", "error");
+      flash($("voters-msg"), r.data.processed + " voters saved." + (r.data.invalid.length ? " " + r.data.invalid.length + " lines skipped: " + r.data.invalid.slice(0, 5).map(function (i) { return "line " + i.line + " " + i.reason; }).join("; ") : "") + (r.data.shared_emails.length ? " " + r.data.shared_emails.length + " email(s) shared by several voters." : ""), "ok"); refresh();
+    });
+  });
+  $("load-notvoted").addEventListener("click", function () {
+    call("/not-voted").then(function (r) { var b = $("notvoted"); b.textContent = ""; if (!r.ok) return b.textContent = r.data.error; b.appendChild(h("div", null, r.data.count + " have not voted.")); r.data.voters.forEach(function (v) { b.appendChild(h("div", null, v.full_name + " (" + v.matric_number + ")")); }); });
+  });
+  $("issue-code").addEventListener("click", function () {
+    var m = $("code-matric").value.trim(); $("code-out").hidden = true; if (!m) return flash($("code-msg"), "Enter the voter's matric number.", "error");
+    call("/issue-code", { method: "POST", body: { matric_number: m } }).then(function (r) {
+      if (!r.ok) return flash($("code-msg"), r.data.error || "Could not generate a code.", "error"); flash($("code-msg"), "");
+      $("code-name").textContent = r.data.name + " (" + r.data.matric_number + ")"; $("code-value").textContent = r.data.code; $("code-out").hidden = false; $("code-matric").value = "";
+    });
+  });
+  $("load-results").addEventListener("click", function () {
+    call("/results").then(function (r) {
+      var b = $("results"); b.textContent = ""; if (!r.ok) return b.textContent = r.data.error || "Could not load.";
+      b.appendChild(h("div", null, "Turnout: " + r.data.voters_voted + " of " + r.data.voters_total + ". Rule: " + r.data.rule + "."));
+      r.data.results.forEach(function (o) {
+        var line = o.winner ? "Winner: " + o.winner : o.tie.length ? "TIE: " + o.tie.join(", ") : o.runoff.length ? "RUN-OFF: " + o.runoff.join(" vs ") : o.note;
+        b.appendChild(h("div", { style: "margin-top:12px" }, h("b", null, o.office + " — " + line)));
+        o.ranked.forEach(function (c) { b.appendChild(h("div", null, c.name + ": " + c.votes)); });
+        b.appendChild(h("div", null, "Abstained: " + o.abstentions));
+      });
+    });
+  });
+})();
+</script></body></html>
